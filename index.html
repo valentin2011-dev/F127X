@@ -1,0 +1,99 @@
+<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>F1 27X</title>
+<link rel="manifest" href="manifest.json">
+<style>
+body{margin:0;background:#10131a;color:#fff;font:15px system-ui;overflow:hidden}
+#menu{position:fixed;inset:0;overflow:auto;padding:24px;background:#10131a;z-index:2}
+h1{font:italic 900 56px system-ui;margin:0 0 16px}
+label{display:block;margin:10px 0}select,input,button{font:inherit;padding:6px}
+button{background:#ff3b30;color:#fff;border:0;padding:12px 28px;font-weight:700}
+#hud,#msg{position:fixed;left:16px;top:12px;white-space:pre;text-shadow:0 1px 3px #000;font-size:18px}
+#msg{top:auto;bottom:24px;font-size:26px}
+</style>
+<div id="menu"><h1>F1 27X</h1>
+<label>Circuit <select id="trk"></select></label>
+<label>Écurie <select id="team"></select></label>
+<label>Mon écurie : <input id="name" value="APX Racing"> <input type="color" id="c1" value="#ff3b30"> <input type="color" id="c2" value="#f4f4f4"></label>
+<label>Météo <select id="wx"><option value="0">Grand soleil</option><option value="1">Couvert</option><option value="2">Pluie légère</option><option value="3">Orage</option></select></label>
+<label>Difficulté IA <input type="range" id="ai" min="0" max="110" value="60"> <output id="aiv">60</output> %</label>
+<button id="go">Lancer la course (3 tours)</button>
+<p>Z accélérer, S freiner, Q/D tourner, I mode X, L boost, J demander les stands, K limiteur, Espace arrêt, C caméra, Échap menu.<br>Pneus : 1 tendre, 2 médium, 3 dur, 4 inter, 5 pluie (montés au prochain arrêt).</p></div>
+<div id="hud"></div><div id="msg"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const $=i=>document.getElementById(i),T=THREE,V=(x,y,z)=>new T.Vector3(x,y,z);
+const TEAMS=[['NVIDIA F1 Team','#0B0B0B','#76B900'],['Rolex F1 Racing','#006039','#A37E2C'],['Boeing Aero GP','#0033A1','#00A3E0'],['PlayStation Racing','#00439C','#121212'],['Dyson F1 Engineering','#4A4D50','#E1007A'],['SpaceX Orbital Team','#F4F4F4','#1A1A1A'],['Monster Energy GP','#0D0D0D','#95D600'],['Samsung Galaxy F1','#1428A0','#8A2BE2'],['Shell V-Power Scuderia','#FBCE07','#DD1D21'],['Michelin Motorsport','#00529B','#FCE300'],['Oracle Cloud Racing','#C74634','#161513']];
+const TRACKS={'Baie d’Azurine (urbain)':[0,0,200,0,230,90,150,110,170,200,60,230,40,140,-60,120],'Col du Vautour (montagne)':[0,0,180,-30,300,60,230,130,320,230,170,260,110,170,0,230,-80,110],'Anneau de Solara (vitesse)':[0,0,350,0,440,90,350,180,0,180,-90,90],'Forêt de Brumeval':[0,0,150,20,260,-60,340,60,240,150,260,260,100,240,60,150,-70,160],'Néon Harbor (nuit)':[0,0,220,0,220,100,120,100,120,180,260,180,260,270,-40,270,-40,90]};
+const TYRES={1:['Tendre',1.08,3,0],2:['Médium',1.03,2,0],3:['Dur',.98,1.2,0],4:['Inter',.98,2,2],5:['Pluie',.94,1.6,3]};
+for(const n in TRACKS)$('trk').add(new Option(n));
+TEAMS.forEach((t,i)=>$('team').add(new Option(t[0],i)));$('team').add(new Option('Mon écurie (12e)',11));
+$('ai').oninput=e=>$('aiv').value=e.target.value;
+const R=new T.WebGLRenderer({antialias:true});R.setSize(innerWidth,innerHeight);document.body.appendChild(R.domElement);
+const cam=new T.PerspectiveCamera(65,innerWidth/innerHeight,.1,2000);
+onresize=()=>{cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();R.setSize(innerWidth,innerHeight)};
+const N=600;let S,P,cars,pts,me,run=false,t0,view=0,keys={},wx,rain;
+function car(a,b){const g=new T.Group(),m=c=>new T.MeshStandardMaterial({color:c,roughness:.3,metalness:.3});
+const box=(w,h,l,c,x,y,z)=>{const o=new T.Mesh(new T.BoxGeometry(w,h,l),m(c));o.position.set(x,y,z);g.add(o)};
+box(1,.45,3.6,a,0,.55,0);box(.5,.3,1.6,a,0,.55,2.4);box(2,.12,.6,b,0,.3,3);box(1.9,.15,.6,b,0,1.3,-1.9);box(.1,.7,.5,a,0,.95,-1.9);box(.55,.35,.7,b,0,.95,.1);box(2,.35,1.5,a,0,.45,-.4);
+const w=new T.CylinderGeometry(.45,.45,.5,14);w.rotateZ(Math.PI/2);
+for(const x of[-1.15,1.15])for(const z of[-1.5,2]){const o=new T.Mesh(w,m('#1b1b1b'));o.position.set(x,.45,z);g.add(o)}return g}
+function start(){
+wx=+$('wx').value;S=new T.Scene();const sky=['#8fc7ff','#9aa6b2','#66727f','#2b323d'][wx];S.background=new T.Color(sky);S.fog=new T.Fog(sky,80,[900,800,500,300][wx]);
+S.add(new T.HemisphereLight('#fff','#345',.9));const sun=new T.DirectionalLight('#fff',wx?.3:1);sun.position.set(1,2,1);S.add(sun);
+const d=TRACKS[$('trk').value],c=[];for(let i=0;i<d.length;i+=2)c.push(V(d[i]*2.5,0,d[i+1]*2.5));
+pts=new T.CatmullRomCurve3(c,true,'centripetal').getSpacedPoints(N).slice(0,N);
+const ribbon=(off,w,y,col,r)=>{const v=[],ix=[];for(let i=0;i<=N;i++){const p=pts[i%N],n=norm(i);for(const s of[off-w,off+w])v.push(p.x+n.x*s,y,p.z+n.z*s);if(i<N){const k=i*2;ix.push(k,k+1,k+2,k+1,k+3,k+2)}}
+const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(v,3));g.setIndex(ix);g.computeVertexNormals();S.add(new T.Mesh(g,new T.MeshStandardMaterial({color:col,roughness:r,metalness:wx>1?.4:0,side:2})))};
+ribbon(0,9,0,'#3a3d44',wx>1?.15:.9);for(const s of[-9.6,9.6])ribbon(s,.6,.02,'#e3342f',.7);ribbon(14,3,.01,'#777c86',.8);
+const gr=new T.Mesh(new T.PlaneGeometry(5000,5000),new T.MeshStandardMaterial({color:'#2f6b3a'}));gr.rotation.x=-Math.PI/2;gr.position.y=-.1;S.add(gr);
+const mine=+$('team').value,all=TEAMS.concat([[$('name').value,$('c1').value,$('c2').value]]);
+cars=[];all.forEach((t,i)=>{if(i<11||mine==11)for(let k=0;k<2;k++)cars.push({t:t[0],me:i==mine&&k==0,o:car(t[1],t[2])})});
+cars.sort((a,b)=>a.me-b.me);
+cars.forEach((c,g)=>{c.i=N-4-g*3;c.lane=g%2?4:-4;c.d=c.i-N;c.v=0;c.skill=.55+ +$('ai').value/220+Math.random()*.06;c.p=pts[c.i].clone().addScaledVector(norm(c.i),c.lane);S.add(c.o);if(c.me)me=c});
+const t=dir(me.i);me.h=Math.atan2(t.x,t.z);Object.assign(me,{ty:wx==3?5:wx==2?4:2,next:wx==3?5:wx==2?4:2,wear:0,bat:100,box:false,x:false,stop:0,lap:0});
+const rg=new T.BufferGeometry(),rv=[];for(let i=0;i<(wx>1?wx*900:0);i++)rv.push(Math.random()*80-40,Math.random()*30,Math.random()*80-40);
+rg.setAttribute('position',new T.Float32BufferAttribute(rv,3));rain=new T.Points(rg,new T.PointsMaterial({color:'#cde',size:.12}));S.add(rain);
+$('menu').hidden=true;$('msg').textContent='';t0=performance.now()+3000;run=true}
+const dir=i=>pts[(i+1)%N].clone().sub(pts[(i+N-1)%N]).normalize(),norm=i=>{const t=dir(i%N);return V(-t.z,0,t.x)};
+function near(c){let best=c.i,m=1e9;for(let k=-8;k<=8;k++){const j=(c.i+k+N)%N,q=c.p.distanceToSquared(pts[j]);if(q<m){m=q;best=j}}
+let s=best-c.i;if(s>N/2)s-=N;if(s<-N/2)s+=N;c.d+=s;c.i=best;return Math.sqrt(m)}
+const limit=i=>{let a=1e9;for(let k=0;k<30;k+=5){const turn=dir((i+k)%N).angleTo(dir((i+k+5)%N));a=Math.min(a,Math.sqrt(32/(turn/(pts[0].distanceTo(pts[1])*5)+1e-4)+k*400))}return Math.min(a,92)};
+function step(dt){
+const grip0=[1,1,.82,.68][wx];
+for(const c of cars){if(c.me)continue;const goal=limit(c.i)*c.skill*Math.sqrt(grip0);c.v+=Math.max(-35*dt,Math.min(14*dt,goal-c.v));
+const q=pts[(c.i+6)%N].clone().addScaledVector(norm(c.i+6),c.lane);c.p.add(q.sub(c.p).setLength(c.v*dt));c.h=Math.atan2(q.x,q.z);near(c)}
+const m=me,ty=TYRES[m.ty],off=near(m);
+let grip=grip0*ty[1]*(1-m.wear/250);if(wx>1&&ty[3]<2)grip*=.65;if(wx==3&&m.ty==4)grip*=.85;if(wx<2&&ty[3])grip*=.85;
+if(m.stop){m.v=0;return}
+const gas=keys.KeyW,brk=keys.KeyS,boost=keys.KeyL&&m.bat>0&&gas;if(brk||Math.abs(keys.KeyA-keys.KeyD)>0)m.x=false;
+const top=(m.x?98:88)+(boost?8:0);
+if(gas)m.v+=(boost?22:15)*grip*Math.max(0,1-m.v/top)*dt*1.6;
+if(brk)m.v=Math.max(-8,m.v-40*grip*dt);
+m.v-=m.v*(off>10?.9:.04)*dt;
+if(keys.KeyK)m.v=Math.min(m.v,22.2);
+const st=(keys.KeyA?1:0)-(keys.KeyD?1:0),max=Math.min(1.9,32*grip*(m.x?.6:1)/Math.max(Math.abs(m.v),1));
+m.h+=st*max*dt*Math.min(1,Math.abs(m.v)/6)*Math.sign(m.v||1);
+m.p.x+=Math.sin(m.h)*m.v*dt;m.p.z+=Math.cos(m.h)*m.v*dt;
+m.bat=Math.max(0,Math.min(100,m.bat+(boost?-18:brk?12:2)*dt));
+m.wear=Math.min(100,m.wear+Math.abs(m.v)*ty[2]*dt*.006*(st?2:1));
+if(m.box&&off>10&&off<19&&m.v<23&&(m.i<50||m.i>N-30)){m.stop=performance.now();m.box=false}}
+function loop(now){requestAnimationFrame(loop);if(!run)return;
+let dt=Math.min(.05,(now-(loop.l||now))/1000);loop.l=now;
+if(now>t0)for(let k=0;k<4;k++)step(dt/4);
+for(const c of cars){c.o.position.copy(c.p);c.o.rotation.y=c.me?c.h:c.h===undefined?0:Math.atan2(dir(c.i).x,dir(c.i).z)}
+const f=V(Math.sin(me.h),0,Math.cos(me.h)),[back,up]=[[9,3.5],[1.5,2],[-1,1.4]][view];
+cam.position.copy(me.p).addScaledVector(f,-back).setY(up);cam.lookAt(me.p.clone().addScaledVector(f,12).setY(1));
+rain.position.copy(me.p);rain.position.y=-(now/40%10);
+const pos=1+cars.filter(c=>c.d>me.d).length,lap=Math.max(1,Math.floor(me.d/N)+1);
+$('hud').textContent=`P${pos}/${cars.length}   Tour ${Math.min(lap,3)}/3\n${Math.round(Math.abs(me.v)*3.6)} km/h${me.x?'   MODE X':''}\nBatterie ${me.bat|0} %\nPneus ${TYRES[me.ty][0]} (usure ${me.wear|0} %)  suivant : ${TYRES[me.next][0]}${me.box?'\nBOX : ralentis (K) sur la voie grise près de la ligne':''}`;
+let msg=now<t0?String(Math.ceil((t0-now)/1000)):'';
+if(me.stop){const q=Math.abs(((now-me.stop)/600%2)-1);msg='Espace quand la barre est pleine\n'+'█'.repeat(q*20|0);loop.q=q}
+$('msg').textContent=msg;R.render(S,cam);
+if(lap>3){run=false;$('msg').textContent=`Arrivée : P${pos}. Échap pour le menu.`}}
+onkeydown=e=>{if(e.target.tagName=='INPUT')return;keys[e.code]=true;if(!me)return;const n=e.code.match(/^(?:Digit|Numpad)([1-5])$/);
+if(n)me.next=+n[1];if(e.code=='KeyI')me.x=!me.x;if(e.code=='KeyJ')me.box=!me.box;if(e.code=='KeyC')view=(view+1)%3;
+if(e.code=='Escape'){run=false;$('menu').hidden=false;$('msg').textContent=$('hud').textContent=''}
+if(e.code=='Space'&&me.stop){e.preventDefault();const wait=loop.q>.8?1900:4500;me.ty=me.next;me.wear=0;const s=me;setTimeout(()=>s.stop=0,wait);$('msg').textContent=''}};
+onkeyup=e=>keys[e.code]=false;onblur=()=>keys={};
+$('go').onclick=e=>{e.target.blur();start()};requestAnimationFrame(loop);
+if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js');
+</script></html>
